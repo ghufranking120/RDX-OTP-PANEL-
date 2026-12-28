@@ -1,0 +1,8 @@
+{
+  "name": "Remix RDX OTP Panel Redesign",
+  "description": "A premium, high-performance interface upgrade delivering a secure, modern, and seamless verification experience for your digital services.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
