@@ -9,7 +9,7 @@ import {DashboardPage} from './components/dashboard/DashboardPage';
 import {AdminPortal} from './components/admin/AdminPortal';
 
 function AppRouter() {
-  const {route, user} = useApp();
+  const {route, user, authReady} = useApp();
 
   // Isolated private admin route (never linked in public/user UI)
   if (route === '/admin') {
@@ -18,6 +18,16 @@ function AppRouter() {
 
   // Authenticated Customer Dashboard
   if (route === '/dashboard') {
+    if (!authReady && !user) {
+      return (
+        <div className="rdx-canvas flex min-h-screen items-center justify-center">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <div className="h-9 w-9 animate-spin rounded-full border-3 border-[var(--rdx-border)] border-t-[var(--rdx-accent)]" />
+            <p className="rdx-muted text-sm font-medium">Checking your session...</p>
+          </div>
+        </div>
+      );
+    }
     if (!user) {
       return (
         <PublicLayout>

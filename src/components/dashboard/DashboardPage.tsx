@@ -14,7 +14,7 @@ import {SupportTicketsView} from './SupportTicketsView';
 import {DepositView, TransactionsView, WalletSummaryView, type WalletData} from './WalletViews';
 
 export function DashboardPage() {
-  const {token, dashboardTab, refreshUser, refreshBootstrap} = useApp();
+  const {token, user, dashboardTab, refreshUser, refreshBootstrap} = useApp();
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [wallet, setWallet] = useState<WalletData | null>(null);
@@ -23,7 +23,7 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const loadAll = useCallback(async () => {
-    if (!token) return;
+    if (!token && !user) return;
     setLoading(true);
     try {
       const [ov, ord, wal, tkt, notifs] = await Promise.all([
@@ -41,7 +41,7 @@ export function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, user]);
 
   useEffect(() => {
     loadAll();

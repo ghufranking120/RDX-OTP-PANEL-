@@ -1,6 +1,6 @@
 import {initializeApp} from 'firebase/app';
 import {getAuth, GoogleAuthProvider, signInWithPopup, signOut} from 'firebase/auth';
-import {doc, getDocFromServer, getFirestore, serverTimestamp, setDoc} from 'firebase/firestore';
+import {doc, getDoc, getDocFromServer, getFirestore, serverTimestamp, setDoc, updateDoc} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -70,7 +70,7 @@ void testConnection();
 
 export async function signInWithGooglePopup(): Promise<{idToken: string; email: string | null; uid: string}> {
   const result = await signInWithPopup(auth, googleProvider);
-  const idToken = await result.user.getIdToken();
+  const idToken = await result.user.getIdToken(true);
   return {
     idToken,
     email: result.user.email,
@@ -100,9 +100,10 @@ export async function syncUserProfileToFirestore(params: {
   const privatePath = `users/${uid}/private/info`;
 
   try {
-    await setDoc(
-      doc(db, 'users', uid),
-      {
+    const profileRef = doc(db, 'users', uid);
+    const snap = await getDoc(profileRef);
+    if (!snap.exists()) {
+      await setDoc(profileRef, {
         uid,
         username: cleanUsername.length >= 3 ? cleanUsername : `${cleanUsername}_rdx`,
         displayName: cleanDisplayName,
@@ -110,25 +111,37 @@ export async function syncUserProfileToFirestore(params: {
         preferredLanguage: params.preferredLanguage,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      },
-      {merge: true},
-    );
+      });
+    } else {
+      await updateDoc(profileRef, {
+        displayName: cleanDisplayName,
+        preferredCurrency: params.preferredCurrency,
+        preferredLanguage: params.preferredLanguage,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, publicPath);
   }
 
   try {
-    await setDoc(
-      doc(db, 'users', uid, 'private', 'info'),
-      {
+    const privateRef = doc(db, 'users', uid, 'private', 'info');
+    const privateSnap = await getDoc(privateRef);
+    if (!privateSnap.exists()) {
+      await setDoc(privateRef, {
         uid,
         email: current.email.slice(0, 160),
         emailVerified: Boolean(current.emailVerified),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      },
-      {merge: true},
-    );
+      });
+    } else {
+      await updateDoc(privateRef, {
+        email: current.email.slice(0, 160),
+        emailVerified: Boolean(current.emailVerified),
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, privatePath);
   }

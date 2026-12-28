@@ -7,7 +7,9 @@ import fs from 'fs';
 import path from 'path';
 import {createServer as createViteServer} from 'vite';
 import {
+  clearSessionCookie,
   extractBearer,
+  extractSessionToken,
   generateToken,
   generateUserApiKey,
   getClientIp,
@@ -19,6 +21,7 @@ import {
   requireApiKeyAuth,
   requireUserAuth,
   SAFE_USER_SELECT,
+  setSessionCookie,
   verifyAdminPasscode,
   verifyPassword,
   type AuthedRequest,
@@ -59,18 +62,24 @@ async function verifyGoogleFirebaseIdToken(idToken: string): Promise<{
   email: string;
   emailVerified: boolean;
   name: string;
-} | null> {
+}> {
   const projectId = getVerifiedFirebaseProjectId();
-  if (!projectId) return null;
+  if (!projectId) {
+    throw new Error('Firebase project is not configured on this server.');
+  }
   const adminApp = getApps().length ? getApp() : initializeApp({projectId});
   const decoded = await getFirebaseAdminAuth(adminApp).verifyIdToken(idToken);
-  if (!decoded.email || decoded.email_verified !== true) {
-    return null;
+  if (!decoded.email) {
+    throw new Error('Google account did not return an email address.');
+  }
+  const isGoogleProvider = decoded.firebase?.sign_in_provider === 'google.com';
+  if (decoded.email_verified !== true && !isGoogleProvider) {
+    throw new Error('Please verify your Google email address before signing in.');
   }
   return {
     uid: decoded.uid,
     email: decoded.email.toLowerCase(),
-    emailVerified: Boolean(decoded.email_verified),
+    emailVerified: Boolean(decoded.email_verified || isGoogleProvider),
     name: typeof decoded.name === 'string' && decoded.name.trim() ? decoded.name.trim() : decoded.email.split('@')[0],
   };
 }
@@ -455,35 +464,48 @@ app.post('/api/auth/google', async (req, res) => {
   try {
     verified = await verifyGoogleFirebaseIdToken(idToken);
   } catch (err) {
-    console.error('[Google Auth Verify Error]', err instanceof Error ? err.message : err);
-    res.status(401).json({error: 'Unable to verify Google account token. Please try signing in again.'});
-    return;
-  }
-
-  if (!verified) {
-    res.status(401).json({error: 'Verified Google email is required to sign in.'});
+    const code = (err as {code?: string})?.code || '';
+    console.error('[Google Auth Verify Error]', code, err instanceof Error ? err.message : err);
+    if (code === 'auth/id-token-expired') {
+      res.status(401).json({error: 'Your Google sign-in token expired. Please click Continue with Google again.'});
+      return;
+    }
+    res.status(401).json({
+      error:
+        err instanceof Error && err.message && !code.startsWith('auth/')
+          ? err.message
+          : 'Unable to verify Google account token. Please try signing in again.',
+    });
     return;
   }
 
   const ip = getClientIp(req);
   const device = getDeviceLabel(req);
   const token = generateToken();
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const ttlMs = 30 * 24 * 60 * 60 * 1000;
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
 
-  const existingRow = db
-    .prepare('SELECT id, is_suspended FROM users WHERE firebase_uid = ? OR email = ? LIMIT 1')
-    .get(verified.uid, verified.email) as {id: number; is_suspended: number} | undefined;
+  const findExisting = () =>
+    db
+      .prepare('SELECT id, is_suspended FROM users WHERE firebase_uid = ? OR LOWER(email) = ? LIMIT 1')
+      .get(verified.uid, verified.email) as {id: number; is_suspended: number} | undefined;
 
-  if (existingRow && existingRow.is_suspended === 1) {
+  const existingCheck = findExisting();
+  if (existingCheck && existingCheck.is_suspended === 1) {
     res.status(403).json({error: 'This account has been suspended. Contact support for help.'});
     return;
   }
 
   const user = db.transaction(() => {
+    let existingRow = findExisting();
     let userId: number;
+
     if (!existingRow) {
       const baseSlug = verified.email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '').slice(0, 18) || 'user';
-      const candidateUsername = `${baseSlug}_${crypto.randomBytes(2).toString('hex')}`.toLowerCase();
+      let candidateUsername = `${baseSlug}_${crypto.randomBytes(2).toString('hex')}`.toLowerCase();
+      while (db.prepare('SELECT 1 FROM users WHERE LOWER(username) = ?').get(candidateUsername)) {
+        candidateUsername = `${baseSlug}_${crypto.randomBytes(3).toString('hex')}`.toLowerCase();
+      }
       const placeholderHash = hashPassword(crypto.randomBytes(24).toString('hex'));
       const newRefCode = makeReferralCode(candidateUsername);
 
@@ -495,19 +517,27 @@ app.post('/api/auth/google', async (req, res) => {
         if (refUser) referrerId = refUser.id;
       }
 
-      const info = db
-        .prepare(
-          `INSERT INTO users (firebase_uid, auth_provider, full_name, username, email, password_hash, email_verified, referral_code, referred_by_user_id)
-           VALUES (?, 'google', ?, ?, ?, ?, 1, ?, ?)`,
-        )
-        .run(verified.uid, verified.name.slice(0, 80), candidateUsername, verified.email, placeholderHash, newRefCode, referrerId);
+      try {
+        const info = db
+          .prepare(
+            `INSERT INTO users (firebase_uid, auth_provider, full_name, username, email, password_hash, email_verified, referral_code, referred_by_user_id)
+             VALUES (?, 'google', ?, ?, ?, ?, 1, ?, ?)`,
+          )
+          .run(verified.uid, verified.name.slice(0, 80), candidateUsername, verified.email, placeholderHash, newRefCode, referrerId);
 
-      userId = Number(info.lastInsertRowid);
+        userId = Number(info.lastInsertRowid);
 
-      db.prepare(
-        `INSERT INTO notifications (user_id, category, title, message)
-         VALUES (?, 'announcement', 'Welcome to RDX OTP PANEL', 'Your Google account is connected and verified. Add wallet funds to order virtual SMS numbers or connect via API.')`,
-      ).run(userId);
+        db.prepare(
+          `INSERT INTO notifications (user_id, category, title, message)
+           VALUES (?, 'announcement', 'Welcome to RDX OTP PANEL', 'Your Google account is connected and verified. Add wallet funds to order virtual SMS numbers or connect via API.')`,
+        ).run(userId);
+      } catch {
+        existingRow = findExisting();
+        if (!existingRow) {
+          throw new Error('Unable to create Google account.');
+        }
+        userId = existingRow.id;
+      }
     } else {
       userId = existingRow.id;
       db.prepare(`UPDATE users SET firebase_uid = COALESCE(firebase_uid, ?), email_verified = 1 WHERE id = ?`).run(
@@ -529,6 +559,7 @@ app.post('/api/auth/google', async (req, res) => {
     return db.prepare(`SELECT ${SAFE_USER_SELECT} FROM users WHERE id = ?`).get(userId);
   })();
 
+  setSessionCookie(res, req, token.raw, ttlMs);
   res.json({token: token.raw, user});
 });
 
@@ -539,12 +570,23 @@ app.post('/api/auth/register', (req, res) => {
     res.status(400).json({error: 'Please enter your full name (2–80 characters).'});
     return;
   }
-  if (typeof username !== 'string' || !isValidUsername(username.trim())) {
-    res.status(400).json({error: 'Username must be 3–28 letters, numbers, or underscores.'});
-    return;
-  }
   if (typeof email !== 'string' || !isValidEmail(email.trim())) {
     res.status(400).json({error: 'Please provide a valid email address.'});
+    return;
+  }
+
+  const rawUsername =
+    typeof username === 'string' && username.trim().length > 0
+      ? username.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '')
+      : email
+          .trim()
+          .split('@')[0]
+          .toLowerCase()
+          .replace(/[^a-z0-9_]+/g, '_');
+
+  const normalizedUsername = rawUsername.slice(0, 28);
+  if (!isValidUsername(normalizedUsername)) {
+    res.status(400).json({error: 'Username must be 3–28 letters, numbers, or underscores.'});
     return;
   }
   if (typeof password !== 'string' || password.length < 8 || password.length > 128) {
@@ -561,13 +603,19 @@ app.post('/api/auth/register', (req, res) => {
   }
 
   const normalizedEmail = email.trim().toLowerCase();
-  const normalizedUsername = username.trim().toLowerCase();
 
-  const existing = db
-    .prepare('SELECT id FROM users WHERE email = ? OR username = ? LIMIT 1')
-    .get(normalizedEmail, normalizedUsername);
-  if (existing) {
-    res.status(409).json({error: 'An account with that email or username already exists.'});
+  const existingEmail = db
+    .prepare('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1')
+    .get(normalizedEmail);
+  if (existingEmail) {
+    res.status(409).json({error: 'An account with this email already exists. Try signing in instead.'});
+    return;
+  }
+  const existingUsername = db
+    .prepare('SELECT id FROM users WHERE LOWER(username) = ? LIMIT 1')
+    .get(normalizedUsername);
+  if (existingUsername) {
+    res.status(409).json({error: 'That username is already taken. Please choose another username.'});
     return;
   }
 
@@ -575,7 +623,8 @@ app.post('/api/auth/register', (req, res) => {
   const ip = getClientIp(req);
   const device = getDeviceLabel(req);
   const token = generateToken();
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const ttlMs = 30 * 24 * 60 * 60 * 1000;
+  const expiresAt = new Date(Date.now() + ttlMs).toISOString();
   const newRefCode = makeReferralCode(normalizedUsername);
 
   let referrerId: number | null = null;
@@ -614,6 +663,7 @@ app.post('/api/auth/register', (req, res) => {
     return db.prepare(`SELECT ${SAFE_USER_SELECT} FROM users WHERE id = ?`).get(userId);
   })();
 
+  setSessionCookie(res, req, token.raw, ttlMs);
   res.status(201).json({token: token.raw, user: createdUser});
 });
 
@@ -626,9 +676,9 @@ app.post('/api/auth/login', (req, res) => {
 
   const normalized = identifier.trim().toLowerCase();
   const userRow = db
-    .prepare('SELECT * FROM users WHERE email = ? OR username = ? LIMIT 1')
+    .prepare('SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1')
     .get(normalized, normalized) as
-    | (Record<string, unknown> & {id: number; password_hash: string; is_suspended: number})
+    | (Record<string, unknown> & {id: number; password_hash: string; is_suspended: number; auth_provider?: string})
     | undefined;
 
   const ip = getClientIp(req);
@@ -641,8 +691,15 @@ app.post('/api/auth/login', (req, res) => {
         ip,
         device,
       );
+      if (userRow.auth_provider === 'google') {
+        res.status(401).json({
+          error: 'This account uses Google Sign-In. Please click "Continue with Google" above.',
+          code: 'USE_GOOGLE_AUTH',
+        });
+        return;
+      }
     }
-    res.status(401).json({error: 'Invalid credentials. Please check your email/username and password.'});
+    res.status(401).json({error: 'Invalid email/username or password. Please try again.'});
     return;
   }
 
@@ -651,7 +708,7 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
 
-  const ttlMs = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+  const ttlMs = rememberMe !== false ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs).toISOString();
   const token = generateToken();
 
@@ -669,6 +726,7 @@ app.post('/api/auth/login', (req, res) => {
   })();
 
   const safeUser = db.prepare(`SELECT ${SAFE_USER_SELECT} FROM users WHERE id = ?`).get(userRow.id);
+  setSessionCookie(res, req, token.raw, ttlMs);
   res.json({token: token.raw, user: safeUser});
 });
 
@@ -678,17 +736,46 @@ app.post('/api/auth/forgot-password', (req, res) => {
     res.status(400).json({error: 'Please enter a valid account email address.'});
     return;
   }
+  const normalized = email.trim().toLowerCase();
+  const account = db
+    .prepare('SELECT id, username, auth_provider FROM users WHERE LOWER(email) = ? LIMIT 1')
+    .get(normalized) as {id: number; username: string; auth_provider?: string} | undefined;
+
+  if (account?.auth_provider === 'google') {
+    res.json({
+      ok: true,
+      mode: 'google',
+      message:
+        'This email is connected with Google Sign-In. You do not need a separate password — simply click "Continue with Google" on the Login page.',
+    });
+    return;
+  }
+
+  if (account) {
+    db.prepare(
+      `INSERT INTO contact_messages (name, email, subject, message)
+       VALUES (?, ?, 'Password Reset Request', ?)`,
+    ).run(
+      account.username,
+      normalized,
+      `Automated recovery request for @${account.username} (${normalized}) from ${getClientIp(req)}. Verify ownership and send reset assistance.`,
+    );
+  }
+
   res.json({
     ok: true,
+    mode: 'support',
     message:
-      'If an account matches that email address, recovery instructions have been queued. Contact support via WhatsApp if you require immediate verification.',
+      'Your recovery request has been logged for our support team. Please reach us on WhatsApp or email ghufranking43@gmail.com to verify ownership and reset your password quickly.',
   });
 });
 
-app.post('/api/auth/logout', requireUserAuth, (req: AuthedRequest, res) => {
-  if (req.sessionId) {
-    db.prepare('UPDATE sessions SET revoked = 1 WHERE id = ? AND user_id = ?').run(req.sessionId, req.user!.id);
+app.post('/api/auth/logout', (req, res) => {
+  const raw = extractSessionToken(req);
+  if (raw) {
+    db.prepare('UPDATE sessions SET revoked = 1 WHERE token_hash = ?').run(hashToken(raw));
   }
+  clearSessionCookie(res, req);
   res.json({ok: true});
 });
 

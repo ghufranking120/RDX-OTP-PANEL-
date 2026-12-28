@@ -31,43 +31,60 @@ function GoogleIcon() {
 function formatGoogleError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || '');
   if (raw.includes('auth/popup-blocked')) {
-    return 'Google sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+    return 'Google sign-in popup was blocked by your browser. Please allow popups for this site and tap Continue with Google again.';
   }
   if (raw.includes('auth/popup-closed-by-user') || raw.includes('auth/cancelled-popup-request')) {
-    return 'Google sign-in window was closed before completing login.';
+    return 'Google sign-in window was closed before completing login. Please try again.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
-    return 'This domain is not authorized for Google Sign-In yet. Add it in Firebase Authentication → Authorized domains.';
+    return 'This domain is not authorized for Google Sign-In yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.';
   }
-  return raw || 'Google sign-in was cancelled or failed.';
+  if (raw.includes('auth/operation-not-allowed')) {
+    return 'Google Sign-In is disabled in Firebase Console. Enable Google under Authentication → Sign-in method.';
+  }
+  if (raw.includes('auth/operation-not-supported-in-this-environment')) {
+    return 'Google popup is not supported inside this embedded browser. Please open the link in Chrome/Safari or sign up with Email below.';
+  }
+  if (raw.includes('auth/network-request-failed')) {
+    return 'Network error while connecting to Google. Check your internet connection and try again.';
+  }
+  if (raw.includes('auth/internal-error')) {
+    return 'Google Sign-In encountered a temporary browser error. Try refreshing or open the site directly in Chrome.';
+  }
+  return raw || 'Google sign-in was cancelled or failed. Please try again.';
 }
 
 function useGoogleAuthAction() {
-  const {navigate, setSession, pushToast, currency, language, referralCode, clearReferralCode} = useApp();
+  const {navigate, setSession, setGoogleAuthInProgress, pushToast, currency, language, referralCode, clearReferralCode} =
+    useApp();
   const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleGoogleSignIn = async (onError: (msg: string) => void) => {
     setGoogleLoading(true);
+    setGoogleAuthInProgress(true);
     try {
       const {idToken} = await signInWithGooglePopup();
       const res = await apiRequest<{token: string; user: UserProfile}>('/api/auth/google', {
         method: 'POST',
         body: {idToken, referralCode: referralCode || undefined},
       });
-      await syncUserProfileToFirestore({
-        username: res.user.username,
-        displayName: res.user.full_name,
-        preferredCurrency: currency,
-        preferredLanguage: language,
-      }).catch(() => undefined);
 
       clearReferralCode();
       setSession(res.token, res.user);
       pushToast('success', `Signed in with Google as ${res.user.full_name}`);
       navigate('/dashboard', {tab: 'buy'});
+
+      // Sync profile to Firestore in the background (never block login completion)
+      void syncUserProfileToFirestore({
+        username: res.user.username,
+        displayName: res.user.full_name,
+        preferredCurrency: currency,
+        preferredLanguage: language,
+      }).catch(() => undefined);
     } catch (err) {
       onError(formatGoogleError(err));
     } finally {
+      setGoogleAuthInProgress(false);
       setGoogleLoading(false);
     }
   };
@@ -87,14 +104,40 @@ export function RegisterPage() {
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [showPass, setShowPass] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [usernameEdited, setUsernameEdited] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const googleEnabled = bootstrap?.googleAuthEnabled ?? true;
 
+  const sanitizeUsername = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_+/g, '')
+      .slice(0, 28);
+
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (!usernameEdited) {
+      const prefix = value.split('@')[0] || '';
+      const suggested = sanitizeUsername(prefix);
+      if (suggested) setUsername(suggested);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (fullName.trim().length < 2) {
+      setError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    const cleanUsername = sanitizeUsername(username || email.split('@')[0] || '').replace(/_+$/g, '');
+    if (cleanUsername.length < 3) {
+      setError('Username must be at least 3 letters, numbers, or underscores.');
+      return;
+    }
     if (password.length < 8) {
       setError('Password must be at least 8 characters long.');
       return;
@@ -104,7 +147,7 @@ export function RegisterPage() {
       return;
     }
     if (!acceptTerms) {
-      setError('Please accept the Terms of Service and Privacy Policy.');
+      setError('Please check the box to accept the Terms and Conditions and Privacy Policy.');
       return;
     }
 
@@ -113,9 +156,9 @@ export function RegisterPage() {
       const res = await apiRequest<{token: string; user: UserProfile}>('/api/auth/register', {
         method: 'POST',
         body: {
-          fullName,
-          username,
-          email,
+          fullName: fullName.trim(),
+          username: cleanUsername,
+          email: email.trim().toLowerCase(),
           password,
           confirmPassword,
           acceptTerms,
@@ -188,24 +231,29 @@ export function RegisterPage() {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold rdx-heading">Username</label>
-              <input
-                type="text"
-                required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="letters, numbers, _"
-                className="rdx-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
-              />
-            </div>
-            <div>
               <label className="block text-xs font-semibold rdx-heading">Email</label>
               <input
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                onChange={(e) => handleEmailChange(e.target.value)}
+                placeholder="you@gmail.com"
+                className="rdx-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold rdx-heading">Username</label>
+              <input
+                type="text"
+                required
+                autoComplete="username"
+                value={username}
+                onChange={(e) => {
+                  setUsernameEdited(true);
+                  setUsername(sanitizeUsername(e.target.value));
+                }}
+                placeholder="letters, numbers, _"
                 className="rdx-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
               />
             </div>
@@ -296,6 +344,12 @@ export function RegisterPage() {
               .
             </span>
           </label>
+
+          {error && (
+            <div role="alert" className="rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
+              {error}
+            </div>
+          )}
 
           <button
             type="submit"
@@ -445,6 +499,12 @@ export function LoginPage() {
             </button>
           </div>
 
+          {error && (
+            <div role="alert" className="rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-700 dark:text-red-300">
+              {error}
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={loading}
@@ -471,11 +531,14 @@ export function LoginPage() {
 }
 
 export function ForgotPasswordPage() {
-  const {navigate} = useApp();
+  const {navigate, bootstrap} = useApp();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const supportWhatsapp = bootstrap?.settings.support_whatsapp || '+92 311 3106280';
+  const supportEmail = bootstrap?.settings.support_email || 'ghufranking43@gmail.com';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -484,7 +547,7 @@ export function ForgotPasswordPage() {
     try {
       const res = await apiRequest<{message: string}>('/api/auth/forgot-password', {
         method: 'POST',
-        body: {email},
+        body: {email: email.trim().toLowerCase()},
       });
       setResultMsg(res.message);
     } catch (err) {
@@ -499,17 +562,33 @@ export function ForgotPasswordPage() {
       <div className="rdx-surface rounded-2xl border p-7 sm:p-9">
         <h1 className="rdx-heading font-display text-2xl font-extrabold">Reset your password</h1>
         <p className="mt-1.5 text-sm rdx-muted">
-          Enter your registered email address to request account recovery instructions.
+          Enter your registered email address to request account recovery assistance.
         </p>
 
         {error && (
-          <div className="mt-4 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+          <div role="alert" className="mt-4 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
             {error}
           </div>
         )}
         {resultMsg && (
-          <div className="rdx-accent-soft mt-4 rounded-xl border px-4 py-3 text-sm">
-            {resultMsg}
+          <div className="rdx-accent-soft mt-4 space-y-2.5 rounded-xl border px-4 py-3 text-sm">
+            <p>{resultMsg}</p>
+            <div className="flex flex-wrap gap-2 pt-1 text-xs font-semibold">
+              <a
+                href={`https://wa.me/${supportWhatsapp.replace(/[^0-9]/g, '')}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rdx-accent-btn rounded-lg px-3 py-1.5"
+              >
+                WhatsApp Support
+              </a>
+              <a
+                href={`mailto:${supportEmail}`}
+                className="rdx-btn-secondary rounded-lg px-3 py-1.5"
+              >
+                {supportEmail}
+              </a>
+            </div>
           </div>
         )}
 

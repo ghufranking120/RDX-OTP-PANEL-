@@ -18,7 +18,7 @@ export function MyOrdersView({
   loading: boolean;
   onOrdersUpdated: () => void;
 }) {
-  const {token, refreshUser, pushToast, setDashboardTab, formatMoney} = useApp();
+  const {token, user, refreshUser, pushToast, setDashboardTab, formatMoney} = useApp();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
@@ -37,7 +37,7 @@ export function MyOrdersView({
   );
 
   useEffect(() => {
-    if (!autoPoll || !token || activeOrderIds.length === 0) return;
+    if (!autoPoll || (!token && !user) || activeOrderIds.length === 0) return;
     const id = setInterval(async () => {
       let updated = false;
       for (const orderId of activeOrderIds.slice(0, 3)) {
@@ -57,7 +57,7 @@ export function MyOrdersView({
       if (updated) onOrdersUpdated();
     }, 5000);
     return () => clearInterval(id);
-  }, [autoPoll, token, activeOrderIds, onOrdersUpdated, pushToast]);
+  }, [autoPoll, token, user, activeOrderIds, onOrdersUpdated, pushToast]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -112,7 +112,7 @@ export function MyOrdersView({
   };
 
   const handleRefreshOrder = async (orderId: string) => {
-    if (!token) return;
+    if (!token && !user) return;
     setBusyId(orderId);
     try {
       await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/refresh`, {
@@ -129,7 +129,7 @@ export function MyOrdersView({
   };
 
   const handleResendSms = async (orderId: string) => {
-    if (!token) return;
+    if (!token && !user) return;
     setBusyId(orderId);
     try {
       await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/resend`, {
@@ -146,7 +146,7 @@ export function MyOrdersView({
   };
 
   const handleCancelOrder = async (orderId: string) => {
-    if (!token) return;
+    if (!token && !user) return;
     setBusyId(orderId);
     try {
       await apiRequest(`/api/orders/${encodeURIComponent(orderId)}/cancel`, {

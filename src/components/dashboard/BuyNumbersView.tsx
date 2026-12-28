@@ -203,7 +203,7 @@ export function BuyNumbersView({onOrderCreated}: {onOrderCreated: () => void}) {
   };
 
   const handleConfirmPurchase = async () => {
-    if (!confirmItem || !token) return;
+    if (!confirmItem || (!token && !user)) return;
     setPurchasing(true);
     try {
       const res = await apiRequest<{order: OrderRecord}>('/api/orders', {

@@ -51,6 +51,8 @@ interface AppContextValue {
   refreshBootstrap: () => Promise<void>;
   token: string | null;
   user: UserProfile | null;
+  authReady: boolean;
+  setGoogleAuthInProgress: (active: boolean) => void;
   setSession: (token: string, user: UserProfile) => void;
   updateUser: (user: UserProfile) => void;
   refreshUser: () => Promise<void>;
@@ -84,11 +86,14 @@ export function AppProvider({children}: {children: React.ReactNode}) {
   });
   const [bootstrap, setBootstrap] = useState<PublicBootstrap | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState<boolean>(true);
-  // Bearer token kept strictly in React memory (never localStorage/sessionStorage)
+  // Bearer token kept strictly in React memory; HttpOnly session cookie persists login across reloads
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
   const tokenRef = useRef<string | null>(null);
+  const userRef = useRef<UserProfile | null>(null);
   const restoringGoogleRef = useRef(false);
+  const googlePopupActiveRef = useRef(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [currency, setCurrency] = useState<CurrencyCode>(() => detectDefaultCurrency());
   const [language, setLanguage] = useState<LanguageCode>(() => detectDefaultLanguage());
@@ -115,6 +120,14 @@ export function AppProvider({children}: {children: React.ReactNode}) {
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const setGoogleAuthInProgress = useCallback((active: boolean) => {
+    googlePopupActiveRef.current = active;
+  }, []);
 
   const clearReferralCode = useCallback(() => setReferralCode(''), []);
 
@@ -145,18 +158,48 @@ export function AppProvider({children}: {children: React.ReactNode}) {
     refreshBootstrap();
   }, [refreshBootstrap]);
 
-  // Silently restore Google session on page reload via Firebase Auth state
+  // Restore active session from HttpOnly cookie first, then fall back to Firebase Google state
   useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const data = await apiRequest<{user: UserProfile}>('/api/auth/me');
+        if (!cancelled && data?.user) {
+          setUser(data.user);
+        }
+      } catch {
+        // Not logged in via session cookie yet
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Silently restore Google session on page reload ONLY after cookie check finishes and never during active popup login
+  useEffect(() => {
+    if (!authReady) return;
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!firebaseUser || tokenRef.current || restoringGoogleRef.current) return;
+      if (
+        !firebaseUser ||
+        tokenRef.current ||
+        userRef.current ||
+        restoringGoogleRef.current ||
+        googlePopupActiveRef.current
+      ) {
+        return;
+      }
       restoringGoogleRef.current = true;
       try {
         const idToken = await firebaseUser.getIdToken();
+        if (googlePopupActiveRef.current || tokenRef.current || userRef.current) return;
         const data = await apiRequest<{token: string; user: UserProfile}>('/api/auth/google', {
           method: 'POST',
           body: {idToken, referralCode: referralCode || undefined},
         });
-        if (!tokenRef.current) {
+        if (!tokenRef.current && !userRef.current && !googlePopupActiveRef.current) {
           setToken(data.token);
           setUser(data.user);
         }
@@ -167,7 +210,7 @@ export function AppProvider({children}: {children: React.ReactNode}) {
       }
     });
     return () => unsubscribe();
-  }, [referralCode]);
+  }, [authReady, referralCode]);
 
   useEffect(() => {
     const meta = LANGUAGE_META[language] || LANGUAGE_META.en;
@@ -221,7 +264,7 @@ export function AppProvider({children}: {children: React.ReactNode}) {
   }, []);
 
   const refreshUser = useCallback(async () => {
-    if (!token) return;
+    if (!token && !userRef.current) return;
     try {
       const data = await apiRequest<{user: UserProfile}>('/api/auth/me', {token});
       setUser(data.user);
@@ -232,13 +275,11 @@ export function AppProvider({children}: {children: React.ReactNode}) {
   }, [token]);
 
   const logout = useCallback(async () => {
-    if (token) {
-      await apiRequest('/api/auth/logout', {method: 'POST', token}).catch(() => undefined);
-    }
+    await apiRequest('/api/auth/logout', {method: 'POST', token}).catch(() => undefined);
     await signOutFirebase();
     setToken(null);
     setUser(null);
-    setDashboardTabState('overview');
+    setDashboardTabState('buy');
     navigate('/');
     pushToast('info', 'You have been signed out securely.');
   }, [token, navigate, pushToast]);
@@ -265,6 +306,8 @@ export function AppProvider({children}: {children: React.ReactNode}) {
         refreshBootstrap,
         token,
         user,
+        authReady,
+        setGoogleAuthInProgress,
         setSession,
         updateUser,
         refreshUser,

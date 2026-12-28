@@ -13,7 +13,7 @@ export function NotificationsView({
   loading: boolean;
   onUpdated: () => void;
 }) {
-  const {token, pushToast} = useApp();
+  const {token, user, pushToast} = useApp();
   const [filter, setFilter] = useState<'all' | AppNotification['category']>('all');
 
   const filtered = useMemo(() => {
@@ -22,13 +22,13 @@ export function NotificationsView({
   }, [notifications, filter]);
 
   const markRead = async (id: number) => {
-    if (!token) return;
+    if (!token && !user) return;
     await apiRequest(`/api/notifications/${id}/read`, {method: 'POST', token});
     onUpdated();
   };
 
   const markAllRead = async () => {
-    if (!token) return;
+    if (!token && !user) return;
     await apiRequest('/api/notifications/read-all', {method: 'POST', token});
     onUpdated();
     pushToast('info', 'All notifications marked as read.');

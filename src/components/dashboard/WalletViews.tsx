@@ -163,7 +163,7 @@ export function DepositView({
   data: WalletData | null;
   onDepositSubmitted: () => void;
 }) {
-  const {bootstrap, token, pushToast, formatMoney, currency} = useApp();
+  const {bootstrap, token, user, pushToast, formatMoney, currency} = useApp();
   const methods = bootstrap?.paymentMethods || [];
   const autoGatewayEnabled = Boolean(bootstrap?.providersConfigured.paymentGateway);
 
@@ -191,7 +191,7 @@ export function DepositView({
 
   const handleRedeemPromo = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !promoCode.trim()) return;
+    if ((!token && !user) || !promoCode.trim()) return;
     setRedeeming(true);
     try {
       const res = await apiRequest<{message: string}>('/api/wallet/redeem-promo', {
@@ -237,7 +237,7 @@ export function DepositView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (!token && !user) return;
 
     if (depositMode === 'auto') {
       setSubmitting(true);
@@ -292,10 +292,13 @@ export function DepositView({
   };
 
   const viewProof = async (filename: string) => {
-    if (!token) return;
+    if (!token && !user) return;
     try {
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
       const resp = await fetch(`/api/uploads/${encodeURIComponent(filename)}`, {
-        headers: {Authorization: `Bearer ${token}`},
+        headers,
+        credentials: 'include',
       });
       if (!resp.ok) throw new Error('Unable to load proof');
       const blob = await resp.blob();

@@ -13,7 +13,7 @@ export function SupportTicketsView({
   loading: boolean;
   onTicketsUpdated: () => void;
 }) {
-  const {bootstrap, token, pushToast} = useApp();
+  const {bootstrap, token, user, pushToast} = useApp();
   const [subject, setSubject] = useState('');
   const [category, setCategory] = useState('Orders & Numbers');
   const [priority, setPriority] = useState('Normal');
@@ -33,7 +33,7 @@ export function SupportTicketsView({
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (!token && !user) return;
     setCreating(true);
     try {
       const res = await apiRequest<{ticketId: string}>('/api/tickets', {
@@ -55,7 +55,7 @@ export function SupportTicketsView({
 
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || !activeTicket || !replyText.trim()) return;
+    if ((!token && !user) || !activeTicket || !replyText.trim()) return;
     setReplying(true);
     try {
       await apiRequest(`/api/tickets/${encodeURIComponent(activeTicket.id)}/reply`, {

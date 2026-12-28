@@ -37,7 +37,7 @@ export function SettingsView() {
   const countries = bootstrap?.countries || [];
 
   const loadSecurity = useCallback(async () => {
-    if (!token) return;
+    if (!token && !user) return;
     setLoadingSess(true);
     try {
       const res = await apiRequest<{sessions: ActiveSession[]; loginHistory: LoginHistoryRow[]}>(
@@ -49,7 +49,7 @@ export function SettingsView() {
     } finally {
       setLoadingSess(false);
     }
-  }, [token]);
+  }, [token, user]);
 
   useEffect(() => {
     loadSecurity();
@@ -57,7 +57,7 @@ export function SettingsView() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (!token && !user) return;
     setSaving(true);
     try {
       const res = await apiRequest<{user: UserProfile}>('/api/profile', {
@@ -81,7 +81,7 @@ export function SettingsView() {
   };
 
   const handleVerifyEmail = async () => {
-    if (!token) return;
+    if (!token && !user) return;
     setVerifyingEmail(true);
     try {
       await apiRequest('/api/profile/verify-email', {method: 'POST', token});
@@ -97,7 +97,7 @@ export function SettingsView() {
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (!token && !user) return;
     setChangingPass(true);
     try {
       await apiRequest('/api/profile/change-password', {
@@ -117,7 +117,7 @@ export function SettingsView() {
   };
 
   const toggleSetting = async (field: 'twoFactorEnabled' | 'loginAlerts', value: boolean) => {
-    if (!token) return;
+    if (!token && !user) return;
     try {
       const res = await apiRequest<{user: UserProfile}>('/api/profile', {
         method: 'PATCH',
@@ -132,14 +132,14 @@ export function SettingsView() {
   };
 
   const revokeSession = async (id: number) => {
-    if (!token) return;
+    if (!token && !user) return;
     await apiRequest(`/api/security/sessions/${id}/revoke`, {method: 'POST', token});
     await loadSecurity();
     pushToast('info', 'Session signed out.');
   };
 
   const revokeOtherSessions = async () => {
-    if (!token) return;
+    if (!token && !user) return;
     await apiRequest('/api/security/sessions/revoke-others', {method: 'POST', token});
     await loadSecurity();
     pushToast('info', 'All other active sessions signed out.');

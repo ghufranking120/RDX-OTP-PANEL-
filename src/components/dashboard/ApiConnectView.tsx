@@ -30,7 +30,7 @@ export function ApiConnectView() {
   };
 
   const handleGenerateKey = async () => {
-    if (!token) return;
+    if (!token && !user) return;
     setGenerating(true);
     try {
       const res = await apiRequest<{apiKey: string; prefix: string; createdAt: string}>('/api/developer/api-key', {
@@ -48,7 +48,7 @@ export function ApiConnectView() {
   };
 
   const handleRevokeKey = async () => {
-    if (!token) return;
+    if (!token && !user) return;
     setRevoking(true);
     try {
       await apiRequest('/api/developer/api-key', {method: 'DELETE', token});
@@ -64,7 +64,7 @@ export function ApiConnectView() {
 
   const handleSaveWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token) return;
+    if (!token && !user) return;
     setSavingWebhook(true);
     try {
       await apiRequest('/api/developer/webhook', {

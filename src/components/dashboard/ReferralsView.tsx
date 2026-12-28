@@ -11,7 +11,7 @@ export function ReferralsView() {
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
-    if (!token) return;
+    if (!token && !user) return;
     setLoading(true);
     try {
       const res = await apiRequest<ReferralData>('/api/referrals', {token});
@@ -21,7 +21,7 @@ export function ReferralsView() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, user]);
 
   useEffect(() => {
     load();

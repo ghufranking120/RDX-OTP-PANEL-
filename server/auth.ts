@@ -76,11 +76,74 @@ export function hashToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+export const SESSION_COOKIE_NAME = 'rdx_session';
+
+export function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const result: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function isSecureRequest(req: Request): boolean {
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (fwdProto === 'https') return true;
+  if (req.secure) return true;
+  const host = String(req.headers.host || '').toLowerCase();
+  return !host.startsWith('localhost') && !host.startsWith('127.0.0.1');
+}
+
+export function setSessionCookie(res: Response, req: Request, rawToken: string, ttlMs: number): void {
+  const maxAgeSec = Math.max(60, Math.floor(ttlMs / 1000));
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(rawToken)}`,
+    'Path=/',
+    'HttpOnly',
+    `Max-Age=${maxAgeSec}`,
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function clearSessionCookie(res: Response, req: Request): void {
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
 export function extractBearer(req: Request): string | null {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
   return token.length > 0 ? token : null;
+}
+
+export function extractSessionToken(req: Request): string | null {
+  const bearer = extractBearer(req);
+  if (bearer) return bearer;
+  const cookies = parseCookies(req);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  return cookieToken && cookieToken.length > 10 ? cookieToken : null;
 }
 
 export function extractApiKey(req: Request): string | null {
@@ -112,7 +175,7 @@ export function getDeviceLabel(req: Request): string {
 }
 
 export function requireUserAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const raw = extractBearer(req);
+  const raw = extractSessionToken(req);
   if (!raw) {
     res.status(401).json({error: 'Authentication required.'});
     return;
