@@ -56,6 +56,7 @@ interface AppContextValue {
   setSession: (token: string, user: UserProfile) => void;
   updateUser: (user: UserProfile) => void;
   refreshUser: () => Promise<void>;
+  expireSession: () => void;
   logout: () => Promise<void>;
   currency: CurrencyCode;
   setCurrency: (c: CurrencyCode) => void;
@@ -274,6 +275,22 @@ export function AppProvider({children}: {children: React.ReactNode}) {
     }
   }, [token]);
 
+  const expiringRef = useRef(false);
+  const expireSession = useCallback(() => {
+    if (expiringRef.current) return;
+    expiringRef.current = true;
+    void apiRequest('/api/auth/logout', {method: 'POST', token}).catch(() => undefined);
+    void signOutFirebase();
+    setToken(null);
+    setUser(null);
+    setDashboardTabState('buy');
+    navigate('/login');
+    pushToast('info', 'Your session expired. Please sign in again.');
+    setTimeout(() => {
+      expiringRef.current = false;
+    }, 1500);
+  }, [token, navigate, pushToast]);
+
   const logout = useCallback(async () => {
     await apiRequest('/api/auth/logout', {method: 'POST', token}).catch(() => undefined);
     await signOutFirebase();
@@ -311,6 +328,7 @@ export function AppProvider({children}: {children: React.ReactNode}) {
         setSession,
         updateUser,
         refreshUser,
+        expireSession,
         logout,
         currency,
         setCurrency,

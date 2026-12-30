@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useState} from 'react';
 import {useApp} from '../../context/AppContext';
-import {apiRequest} from '../../lib/api';
+import {apiRequest, ApiError} from '../../lib/api';
 import type {AppNotification, OrderRecord, SupportTicket} from '../../types';
 import {ApiConnectView} from './ApiConnectView';
 import {BuyNumbersView} from './BuyNumbersView';
@@ -14,7 +14,8 @@ import {SupportTicketsView} from './SupportTicketsView';
 import {DepositView, TransactionsView, WalletSummaryView, type WalletData} from './WalletViews';
 
 export function DashboardPage() {
-  const {token, user, dashboardTab, refreshUser, refreshBootstrap} = useApp();
+  const {token, user, dashboardTab, refreshUser, refreshBootstrap, expireSession, pushToast} = useApp();
+  const userId = user?.id ?? null;
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [wallet, setWallet] = useState<WalletData | null>(null);
@@ -23,7 +24,7 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const loadAll = useCallback(async () => {
-    if (!token && !user) return;
+    if (!token && !userId) return;
     setLoading(true);
     try {
       const [ov, ord, wal, tkt, notifs] = await Promise.all([
@@ -38,13 +39,19 @@ export function DashboardPage() {
       setWallet(wal);
       setTickets(tkt.tickets);
       setNotifications(notifs.notifications);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        expireSession();
+        return;
+      }
+      pushToast('error', err instanceof Error ? err.message : 'Unable to load dashboard data.');
     } finally {
       setLoading(false);
     }
-  }, [token, user]);
+  }, [token, userId, expireSession, pushToast]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
 
   const handleOrderChange = async () => {

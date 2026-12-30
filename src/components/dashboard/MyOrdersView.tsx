@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useState} from 'react';
 import {Copy, Download, Eye, ListOrdered, MessageSquarePlus, RefreshCw, Search, XCircle} from 'lucide-react';
 import {useApp} from '../../context/AppContext';
-import {apiRequest, formatDateTime, formatTimeRemaining} from '../../lib/api';
+import {apiRequest, ApiError, formatDateTime, formatTimeRemaining} from '../../lib/api';
 import type {OrderRecord} from '../../types';
 
 function escapeCsvCell(value: unknown): string {
@@ -18,7 +18,8 @@ export function MyOrdersView({
   loading: boolean;
   onOrdersUpdated: () => void;
 }) {
-  const {token, user, refreshUser, pushToast, setDashboardTab, formatMoney} = useApp();
+  const {token, user, refreshUser, expireSession, pushToast, setDashboardTab, formatMoney} = useApp();
+  const userId = user?.id ?? null;
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
@@ -37,7 +38,7 @@ export function MyOrdersView({
   );
 
   useEffect(() => {
-    if (!autoPoll || (!token && !user) || activeOrderIds.length === 0) return;
+    if (!autoPoll || (!token && !userId) || activeOrderIds.length === 0) return;
     const id = setInterval(async () => {
       let updated = false;
       for (const orderId of activeOrderIds.slice(0, 3)) {
@@ -50,14 +51,17 @@ export function MyOrdersView({
             updated = true;
             pushToast('success', `OTP received for ${orderId}: ${res.order.otp_code}`);
           }
-        } catch {
-          // silently retry next interval
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            expireSession();
+            return;
+          }
         }
       }
       if (updated) onOrdersUpdated();
     }, 5000);
     return () => clearInterval(id);
-  }, [autoPoll, token, user, activeOrderIds, onOrdersUpdated, pushToast]);
+  }, [autoPoll, token, userId, activeOrderIds, onOrdersUpdated, expireSession, pushToast]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

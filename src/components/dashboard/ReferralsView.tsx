@@ -1,27 +1,31 @@
 import {useCallback, useEffect, useState} from 'react';
 import {Check, Copy, Gift, Share2, Users, Wallet} from 'lucide-react';
 import {useApp} from '../../context/AppContext';
-import {apiRequest, formatDateTime} from '../../lib/api';
+import {apiRequest, ApiError, formatDateTime} from '../../lib/api';
 import type {ReferralData} from '../../types';
 
 export function ReferralsView() {
-  const {token, user, formatMoney, pushToast} = useApp();
+  const {token, user, formatMoney, expireSession, pushToast} = useApp();
+  const userId = user?.id ?? null;
   const [data, setData] = useState<ReferralData | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
-    if (!token && !user) return;
+    if (!token && !userId) return;
     setLoading(true);
     try {
       const res = await apiRequest<ReferralData>('/api/referrals', {token});
       setData(res);
-    } catch {
-      // handled gracefully
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        expireSession();
+        return;
+      }
     } finally {
       setLoading(false);
     }
-  }, [token, user]);
+  }, [token, userId, expireSession]);
 
   useEffect(() => {
     load();

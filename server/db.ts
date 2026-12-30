@@ -664,5 +664,12 @@ function seedInitialCatalog(): void {
         1,
       );
     }
+    // Hide legacy combined EasyPaisa/JazzCash entry when separate cards exist
+    db.prepare(
+      `UPDATE payment_methods SET enabled = 0
+       WHERE name = 'EasyPaisa / JazzCash (PK)'
+         AND EXISTS (SELECT 1 FROM payment_methods WHERE LOWER(name) = 'easypaisa')
+         AND EXISTS (SELECT 1 FROM payment_methods WHERE LOWER(name) = 'jazzcash')`,
+    ).run();
   }
 }

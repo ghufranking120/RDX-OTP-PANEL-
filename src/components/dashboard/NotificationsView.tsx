@@ -1,7 +1,7 @@
 import {useMemo, useState} from 'react';
 import {Bell, CheckCheck} from 'lucide-react';
 import {useApp} from '../../context/AppContext';
-import {apiRequest, formatDateTime} from '../../lib/api';
+import {apiRequest, ApiError, formatDateTime} from '../../lib/api';
 import type {AppNotification} from '../../types';
 
 export function NotificationsView({
@@ -13,7 +13,7 @@ export function NotificationsView({
   loading: boolean;
   onUpdated: () => void;
 }) {
-  const {token, user, pushToast} = useApp();
+  const {token, user, expireSession, pushToast} = useApp();
   const [filter, setFilter] = useState<'all' | AppNotification['category']>('all');
 
   const filtered = useMemo(() => {
@@ -23,15 +23,23 @@ export function NotificationsView({
 
   const markRead = async (id: number) => {
     if (!token && !user) return;
-    await apiRequest(`/api/notifications/${id}/read`, {method: 'POST', token});
-    onUpdated();
+    try {
+      await apiRequest(`/api/notifications/${id}/read`, {method: 'POST', token});
+      onUpdated();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expireSession();
+    }
   };
 
   const markAllRead = async () => {
     if (!token && !user) return;
-    await apiRequest('/api/notifications/read-all', {method: 'POST', token});
-    onUpdated();
-    pushToast('info', 'All notifications marked as read.');
+    try {
+      await apiRequest('/api/notifications/read-all', {method: 'POST', token});
+      onUpdated();
+      pushToast('info', 'All notifications marked as read.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expireSession();
+    }
   };
 
   return (

@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import {useApp} from '../../context/AppContext';
-import {apiRequest, formatDateTime, formatUsd} from '../../lib/api';
+import {apiRequest, ApiError, formatDateTime, formatUsd} from '../../lib/api';
 import {signInWithGooglePopup, syncPublicConfigToFirestore} from '../../lib/firebase';
 import {BrandMark} from '../common/BrandMark';
 import {ThemePickerGrid, ThemeSelectorDropdown} from '../common/ThemeSelector';
@@ -172,7 +172,7 @@ const ADMIN_NAV: Array<{id: AdminTab; label: string; icon: React.ComponentType<{
 ];
 
 export function AdminPortal() {
-  const {navigate, pushToast, refreshBootstrap} = useApp();
+  const {navigate, pushToast, refreshBootstrap, setGoogleAuthInProgress} = useApp();
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [passcode, setPasscode] = useState('');
   const [authStatus, setAuthStatus] = useState<{hasPasscode: boolean; googleAllowed: boolean} | null>(null);
@@ -250,6 +250,11 @@ export function AdminPortal() {
       setData(res);
       setSettingsForm(res.settings || {});
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAdminToken(null);
+        pushToast('info', 'Admin session expired. Please unlock again.');
+        return;
+      }
       pushToast('error', err instanceof Error ? err.message : 'Unable to load admin console.');
     } finally {
       setLoading(false);
@@ -287,6 +292,7 @@ export function AdminPortal() {
   const handleGoogleAdmin = async () => {
     setAuthError(null);
     setAuthLoading(true);
+    setGoogleAuthInProgress(true);
     try {
       const {idToken} = await signInWithGooglePopup();
       const res = await apiRequest<{token: string}>('/api/admin/google-login', {
@@ -296,8 +302,20 @@ export function AdminPortal() {
       setAdminToken(res.token);
       pushToast('success', 'Signed in to Admin Console via Google.');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google owner login failed.');
+      const raw = err instanceof Error ? err.message : String(err || '');
+      if (raw.includes('auth/popup-blocked')) {
+        setAuthError('Google sign-in popup was blocked. Allow popups for this site or use Chrome/Safari.');
+      } else if (raw.includes('auth/popup-closed-by-user') || raw.includes('auth/cancelled-popup-request')) {
+        setAuthError('Google sign-in window was closed before completing login.');
+      } else if (raw.includes('auth/operation-not-supported-in-this-environment')) {
+        setAuthError('Open this app in Chrome/Safari to use Google Sign-In, or use your Admin Passcode below.');
+      } else if (raw.includes('auth/unauthorized-domain')) {
+        setAuthError('This domain is not authorized in Firebase Console → Authentication → Authorized domains.');
+      } else {
+        setAuthError(raw || 'Google owner login failed.');
+      }
     } finally {
+      setGoogleAuthInProgress(false);
       setAuthLoading(false);
     }
   };
@@ -317,21 +335,21 @@ export function AdminPortal() {
 
   if (!adminToken) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#071122] px-4 py-12 text-white">
-        <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0B1830] p-7 shadow-2xl sm:p-8">
-          <div className="flex items-center gap-2 text-xs font-semibold text-blue-300">
+      <div className="rdx-canvas flex min-h-screen items-center justify-center px-4 py-12">
+        <div className="rdx-surface w-full max-w-md rounded-2xl border p-7 shadow-xl sm:p-8">
+          <div className="rdx-accent-text flex items-center gap-2 text-xs font-semibold">
             <ShieldCheck className="h-4 w-4" />
             <span>Private Owner Console</span>
           </div>
-          <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight">RDX Admin Portal</h1>
-          <p className="mt-1.5 text-xs text-slate-400">
+          <h1 className="rdx-heading mt-2 font-display text-2xl font-extrabold tracking-tight">RDX Admin Portal</h1>
+          <p className="rdx-muted mt-1.5 text-xs">
             {authStatus?.hasPasscode
-              ? 'Sign in with your Owner Google Account or Admin Passcode.'
-              : 'First-time setup: claim this panel by setting your Admin Passcode or signing in with the owner Google account.'}
+              ? 'Sign in with your Owner Google Account (ghufrankingrdx12@gmail.com) or Admin Passcode.'
+              : 'First-time setup: claim this panel by setting your Admin Passcode or signing in with your Owner Google account.'}
           </p>
 
           {authError && (
-            <div className="mt-4 rounded-xl border border-red-500/40 bg-red-950/60 px-4 py-3 text-xs text-red-200">
+            <div role="alert" className="mt-4 rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-xs font-medium text-red-700 dark:text-red-300">
               {authError}
             </div>
           )}
@@ -341,22 +359,22 @@ export function AdminPortal() {
               type="button"
               disabled={authLoading}
               onClick={handleGoogleAdmin}
-              className="mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-60"
+              className="rdx-btn-secondary mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
             >
-              {authLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4 text-blue-700" />}
+              {authLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4 rdx-accent-text" />}
               <span>Owner Sign In with Google</span>
             </button>
           )}
 
-          <div className="my-5 flex items-center gap-3 text-[11px] text-slate-500">
-            <div className="h-px flex-1 bg-slate-800" />
+          <div className="my-5 flex items-center gap-3 text-[11px] rdx-muted">
+            <div className="h-px flex-1 bg-[var(--rdx-border)]" />
             <span>or use passcode</span>
-            <div className="h-px flex-1 bg-slate-800" />
+            <div className="h-px flex-1 bg-[var(--rdx-border)]" />
           </div>
 
           <form onSubmit={handlePasscodeAuth} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-semibold text-slate-300">
+              <label className="rdx-heading block text-xs font-semibold">
                 {authStatus?.hasPasscode ? 'Admin Passcode' : 'Create Admin Passcode (min 8 chars)'}
               </label>
               <input
@@ -366,13 +384,13 @@ export function AdminPortal() {
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="••••••••••••"
-                className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3.5 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                className="rdx-input mt-1.5 w-full rounded-xl px-3.5 py-2.5 text-sm"
               />
             </div>
             <button
               type="submit"
               disabled={authLoading}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+              className="rdx-accent-btn flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
             >
               {authLoading && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{authStatus?.hasPasscode ? 'Unlock Admin Panel' : 'Claim & Unlock Panel'}</span>
@@ -382,7 +400,7 @@ export function AdminPortal() {
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="mt-5 block w-full text-center text-xs font-semibold text-slate-400 hover:text-white"
+            className="rdx-muted mt-5 block w-full text-center text-xs font-semibold hover:text-[var(--rdx-text-heading)]"
           >
             ← Back to Public Website
           </button>

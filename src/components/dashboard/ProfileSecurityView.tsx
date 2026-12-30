@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {CheckCircle2, Globe, Loader2, Palette, Shield, Trash2, User} from 'lucide-react';
 import {useApp} from '../../context/AppContext';
-import {apiRequest, formatDateTime} from '../../lib/api';
+import {apiRequest, ApiError, formatDateTime} from '../../lib/api';
 import {syncUserProfileToFirestore} from '../../lib/firebase';
 import {CURRENCY_META, LANGUAGE_META, type CurrencyCode, type LanguageCode} from '../../lib/i18n';
 import {ThemePickerGrid} from '../common/ThemeSelector';
@@ -17,8 +17,10 @@ export function SettingsView() {
     language,
     setLanguage,
     updateUser,
+    expireSession,
     pushToast,
   } = useApp();
+  const userId = user?.id ?? null;
 
   const [fullName, setFullName] = useState(user?.full_name || '');
   const [defaultCountryCode, setDefaultCountryCode] = useState(user?.default_country_code || '');
@@ -37,7 +39,7 @@ export function SettingsView() {
   const countries = bootstrap?.countries || [];
 
   const loadSecurity = useCallback(async () => {
-    if (!token && !user) return;
+    if (!token && !userId) return;
     setLoadingSess(true);
     try {
       const res = await apiRequest<{sessions: ActiveSession[]; loginHistory: LoginHistoryRow[]}>(
@@ -46,10 +48,16 @@ export function SettingsView() {
       );
       setSessions(res.sessions);
       setHistory(res.loginHistory);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        expireSession();
+        return;
+      }
+      pushToast('error', err instanceof Error ? err.message : 'Unable to load security sessions.');
     } finally {
       setLoadingSess(false);
     }
-  }, [token, user]);
+  }, [token, userId, expireSession, pushToast]);
 
   useEffect(() => {
     loadSecurity();
@@ -133,28 +141,44 @@ export function SettingsView() {
 
   const revokeSession = async (id: number) => {
     if (!token && !user) return;
-    await apiRequest(`/api/security/sessions/${id}/revoke`, {method: 'POST', token});
-    await loadSecurity();
-    pushToast('info', 'Session signed out.');
+    try {
+      await apiRequest(`/api/security/sessions/${id}/revoke`, {method: 'POST', token});
+      await loadSecurity();
+      pushToast('info', 'Session signed out.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        expireSession();
+        return;
+      }
+      pushToast('error', err instanceof Error ? err.message : 'Unable to revoke session.');
+    }
   };
 
   const revokeOtherSessions = async () => {
     if (!token && !user) return;
-    await apiRequest('/api/security/sessions/revoke-others', {method: 'POST', token});
-    await loadSecurity();
-    pushToast('info', 'All other active sessions signed out.');
+    try {
+      await apiRequest('/api/security/sessions/revoke-others', {method: 'POST', token});
+      await loadSecurity();
+      pushToast('info', 'All other active sessions signed out.');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        expireSession();
+        return;
+      }
+      pushToast('error', err instanceof Error ? err.message : 'Unable to sign out other sessions.');
+    }
   };
 
   return (
     <div className="space-y-6">
-      {/* Appearance / 6-Theme Selector */}
+      {/* Appearance / 7-Theme Selector */}
       <div className="rdx-surface rounded-2xl border p-5 sm:p-6">
         <div className="flex items-center gap-2">
           <Palette className="h-5 w-5 rdx-accent-text" />
           <h2 className="rdx-heading font-display text-lg font-bold">Appearance & Theme</h2>
         </div>
         <p className="mt-1 text-xs rdx-muted">
-          Choose from 6 high-contrast light and dark themes. Your preference applies immediately across the dashboard and public site.
+          Choose from 7 high-contrast light and dark themes. Your preference applies immediately across the dashboard and public site.
         </p>
         <div className="mt-4">
           <ThemePickerGrid />

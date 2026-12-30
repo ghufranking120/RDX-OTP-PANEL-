@@ -661,9 +661,9 @@ export function HomePage() {
               href={`https://wa.me/${(settings?.support_whatsapp || '+92 311 3106280').replace(/[^0-9]/g, '')}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="rdx-sidebar-card inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-blue-400 sm:px-5 sm:text-sm whitespace-nowrap"
+              className="rdx-sidebar-card inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:border-emerald-400 sm:px-5 sm:text-sm whitespace-nowrap"
             >
-              <MessageCircle className="h-3.5 w-3.5 text-blue-400 sm:h-4 sm:w-4" />
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-400 sm:h-4 sm:w-4" />
               <span>WhatsApp</span>
             </a>
           </div>
